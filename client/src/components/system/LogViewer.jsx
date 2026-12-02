@@ -119,8 +119,8 @@ export default function LogViewer({ serverId, source, title, downloadUrl, compac
   const btn = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition hover:bg-white/10 disabled:opacity-40';
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[#1b2130] bg-[#0b0e14] text-[#d6dbe5]">
-      <div className="flex flex-wrap items-center gap-1 border-b border-[#1b2130] bg-[#0f131b] px-2 py-1.5">
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-[#1e1e25] bg-[#0b0b0e] text-[#d6dbe5]">
+      <div className="flex flex-wrap items-center gap-1 border-b border-[#1e1e25] bg-[#101014] px-2 py-1.5">
         {title && !compact && <span className="mr-2 truncate font-mono text-xs text-[#8a93a6]">{title}</span>}
         <span className={`mr-1 flex items-center gap-1.5 text-xs ${status === 'live' ? 'text-[#4ade80]' : status === 'error' ? 'text-[#f87171]' : 'text-[#8a93a6]'}`}>
           <span className={`size-1.5 rounded-full ${status === 'live' ? 'animate-pulse bg-[#4ade80]' : status === 'error' ? 'bg-[#f87171]' : 'bg-[#5b6478]'}`} />
@@ -129,13 +129,13 @@ export default function LogViewer({ serverId, source, title, downloadUrl, compac
         <button className={btn} onClick={() => setFollow((f) => !f)} title={follow ? 'Stop following' : 'Follow live'}>
           {follow ? <Pause className="size-3.5" /> : <Play className="size-3.5" />} {follow ? 'Pause' : 'Live'}
         </button>
-        <select value={count} onChange={(e) => setCount(Number(e.target.value))} className="h-7 rounded-md border border-[#252c3a] bg-transparent px-1.5 text-xs outline-none" title="Lines to load">
-          {[100, 200, 500, 1000, 5000].map((n) => <option key={n} value={n} className="bg-[#121620]">last {n}</option>)}
+        <select value={count} onChange={(e) => setCount(Number(e.target.value))} className="h-7 rounded-md border border-[#2a2a33] bg-transparent px-1.5 text-xs outline-none" title="Lines to load">
+          {[100, 200, 500, 1000, 5000].map((n) => <option key={n} value={n} className="bg-[#141418]">last {n}</option>)}
         </select>
         <div className="relative ml-1 min-w-32 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-[#5b6478]" />
           <input
-            className="h-7 w-full rounded-md border border-[#252c3a] bg-transparent pr-2 pl-7 text-xs outline-none placeholder:text-[#5b6478] focus:border-[#4f8cff]"
+            className="h-7 w-full rounded-md border border-[#2a2a33] bg-transparent pr-2 pl-7 text-xs outline-none placeholder:text-[#5b6478] focus:border-[#4f8cff]"
             placeholder="Filter lines…"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}

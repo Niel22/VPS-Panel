@@ -1,16 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
-import { Cog, FolderOpen, Hexagon, LayoutDashboard, Pencil, ScrollText, Plug, PlugZap, Plus, ShieldAlert, SquareTerminal, Trash2, Unplug, X } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Pencil, Plug, ShieldAlert, SquareTerminal, Trash2, Unplug } from 'lucide-react';
 import { api } from '../lib/api.js';
+import { bus, emit, sectionById } from '../lib/nav.js';
+import { resetStats } from '../lib/stats.js';
 import { Button, ErrorNote, Modal, StatusDot } from './ui.jsx';
+import { ContextMenu } from './dialogs.jsx';
+import { ServerAvatar } from './Sidebar.jsx';
+import TerminalDock from './shell/TerminalDock.jsx';
+import StatusBar from './shell/StatusBar.jsx';
 import Dashboard from './Dashboard.jsx';
-import Terminal from './Terminal.jsx';
 import FileManager from './files/FileManager.jsx';
 import ServicesPanel from './system/ServicesPanel.jsx';
 import LogsPanel from './system/LogsPanel.jsx';
 import NodePanel from './node/NodePanel.jsx';
-
-let termCounter = 0;
-const newTerm = (n) => ({ id: `t${++termCounter}`, title: `Shell ${n}` });
+import LaravelPanel from './laravel/LaravelPanel.jsx';
+import DomainsPanel from './domains/DomainsPanel.jsx';
+import DatabasesPanel from './db/DatabasesPanel.jsx';
+import MaintenancePanel from './maint/MaintenancePanel.jsx';
+import DeploymentsPanel from './deploy/DeploymentsPanel.jsx';
 
 function HostKeyDialog({ server, onClose, onTrusted }) {
   const [busy, setBusy] = useState(false);
@@ -29,54 +36,72 @@ function HostKeyDialog({ server, onClose, onTrusted }) {
     }
   }
   return (
-    <Modal
-      title="Server identity changed"
-      onClose={onClose}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="danger" loading={busy} onClick={trust}>I trust it — connect</Button>
-        </>
-      }
-    >
-      <div className="space-y-3 text-sm">
-        <div className="flex gap-3 rounded-lg border border-warn/30 bg-warn/10 p-3 text-warn">
+    <Modal title="Server identity changed" onClose={onClose}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="danger" loading={busy} onClick={trust}>I trust it — connect</Button></>}>
+      <div className="space-y-3 text-[13px]">
+        <div className="flex gap-3 rounded-md border border-warn/30 bg-warn/10 p-3 text-warn">
           <ShieldAlert className="size-5 shrink-0" />
-          <p>
-            <b>{server.host}</b> is presenting a different host key than last time. That's normal if you reinstalled or rebuilt the
-            server. If you didn't, someone may be intercepting the connection — don't continue.
-          </p>
+          <p><b>{server.host}</b> is presenting a different host key than last time. That's normal if you reinstalled or rebuilt the server. If you didn't, someone may be intercepting the connection — don't continue.</p>
         </div>
-        <div>
-          <div className="label">Previously trusted</div>
-          <code className="block rounded-md bg-panel-2 px-2 py-1.5 text-xs break-all">SHA256:{server.hostKey}</code>
-        </div>
-        <div>
-          <div className="label">Now presenting</div>
-          <code className="block rounded-md bg-panel-2 px-2 py-1.5 text-xs break-all">SHA256:{server.fingerprint}</code>
-        </div>
+        <div><div className="label">Previously trusted</div><code className="block px-2 py-1.5 text-xs break-all">SHA256:{server.hostKey}</code></div>
+        <div><div className="label">Now presenting</div><code className="block px-2 py-1.5 text-xs break-all">SHA256:{server.fingerprint}</code></div>
         <ErrorNote>{error}</ErrorNote>
       </div>
     </Modal>
   );
 }
 
-export default function ServerView({ server, active, onEdit, onDelete }) {
-  const [tab, setTab] = useState('overview');
-  const [terms, setTerms] = useState(() => [newTerm(1)]);
-  const [activeTerm, setActiveTerm] = useState(() => null);
+function ConnectScreen({ server, connecting, onConnect, onEdit, onHostKey }) {
+  return (
+    <div className="absolute inset-0 z-20 flex items-center justify-center bg-bg p-6">
+      <div className="w-full max-w-sm text-center">
+        <ServerAvatar server={server} size={52} className="mx-auto" />
+        <h2 className="mt-4 text-lg font-semibold tracking-tight">{server.name}</h2>
+        <p className="font-mono text-[12px] text-muted">{server.username}@{server.host}{server.port !== 22 ? `:${server.port}` : ''}</p>
+        <p className="mt-4 text-[13px] text-muted">
+          {connecting ? 'Logging in over SSH…' : server.status === 'error' ? 'Couldn’t connect to this server.' : 'Not connected.'}
+        </p>
+        {server.status === 'error' && server.error && <div className="mt-3 text-left"><ErrorNote>{server.error}</ErrorNote></div>}
+        <div className="mt-5 flex justify-center gap-2">
+          {server.errorCode === 'HOSTKEY_MISMATCH' ? (
+            <Button variant="danger" icon={ShieldAlert} onClick={onHostKey}>Review host key</Button>
+          ) : (
+            <Button variant="primary" icon={Plug} loading={connecting} onClick={onConnect}>{server.status === 'error' ? 'Try again' : 'Connect'}</Button>
+          )}
+          {server.status === 'error' && <Button icon={Pencil} onClick={onEdit}>Edit details</Button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function ServerView({ server, active, section, onSection, onEdit, onDelete }) {
   const [busy, setBusy] = useState(false);
   const [showHostKey, setShowHostKey] = useState(false);
-  const [filesNav, setFilesNav] = useState(null); // jump the Files tab to a folder (and open a file)
-  const openInFiles = (path, file) => {
-    setFilesNav({ path, file, n: Date.now() });
-    setTab('files');
-  };
+  const [dockOpen, setDockOpen] = useState(false);
+  const [menu, setMenu] = useState(null);
+  const [filesNav, setFilesNav] = useState(null); // jump Files to a folder (and open a file)
   const autoTried = useRef(false);
   const connected = server.status === 'connected';
   const connecting = server.status === 'connecting' || busy;
+  const meta = sectionById(section);
 
-  const currentTerm = activeTerm && terms.some((t) => t.id === activeTerm) ? activeTerm : terms[0]?.id;
+  const openInFiles = (path, file, opts = {}) => {
+    setFilesNav({ path, file, admin: !!opts.admin, n: Date.now() });
+    onSection('files');
+  };
+
+  // After cloning a repo: hand off to the right place to finish setting it up.
+  async function onRepoConnected({ type, dir }) {
+    if (type === 'laravel') {
+      await api.post(`/api/servers/${server.id}/laravel/projects`, { path: dir }).catch(() => {});
+      onSection('laravel');
+      setTimeout(() => emit('laravel:refresh', { id: server.id, path: dir }));
+    } else if (type === 'node') {
+      onSection('node');
+      setTimeout(() => emit('node:new-app', { id: server.id, dir }));
+    } else openInFiles(dir);
+  }
 
   async function connect() {
     setBusy(true);
@@ -88,8 +113,9 @@ export default function ServerView({ server, active, onEdit, onDelete }) {
       setBusy(false);
     }
   }
-
   async function disconnect() {
+    setDockOpen(false);
+    resetStats(server.id);
     await api.post(`/api/servers/${server.id}/disconnect`).catch(() => {});
   }
 
@@ -103,149 +129,76 @@ export default function ServerView({ server, active, onEdit, onDelete }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
-  function addTerm() {
-    const t = newTerm(terms.length + 1);
-    setTerms((ts) => [...ts, t]);
-    setActiveTerm(t.id);
-    setTab('terminal');
-  }
+  // Terminal toggle from the sidebar, palette or Ctrl+`.
+  useEffect(() => {
+    const on = (e) => {
+      if (e.detail?.id !== server.id || !connected) return;
+      setDockOpen((o) => (e.detail.open ? true : !o));
+    };
+    const onConn = (e) => e.detail?.id === server.id && (e.detail.connect ? connect() : disconnect());
+    bus.addEventListener('terminal', on);
+    bus.addEventListener('connection', onConn);
+    return () => {
+      bus.removeEventListener('terminal', on);
+      bus.removeEventListener('connection', onConn);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [server.id, connected]);
 
-  function closeTerm(id) {
-    setTerms((ts) => {
-      const next = ts.filter((t) => t.id !== id);
-      return next.length ? next : [newTerm(1)];
-    });
-  }
-
-  const tabs = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'files', label: 'Files', icon: FolderOpen },
-    { id: 'node', label: 'Node.js', icon: Hexagon },
-    { id: 'services', label: 'Services', icon: Cog },
-    { id: 'logs', label: 'Logs', icon: ScrollText },
-    { id: 'terminal', label: 'Terminal', icon: SquareTerminal },
-  ];
+  const panel = (id, node, cls = 'h-full') => (
+    <div className={cls} style={{ display: section === id ? 'block' : 'none' }}>{node}</div>
+  );
+  const on = (id) => active && section === id;
 
   return (
     <div className="flex h-full flex-col" style={{ display: active ? 'flex' : 'none' }}>
-      {/* Header */}
-      <header className="flex flex-wrap items-center gap-3 border-b border-line bg-panel px-5 py-3">
-        <div className="size-9 shrink-0 rounded-lg" style={{ background: `${server.color || '#4f8cff'}22`, border: `1px solid ${server.color || '#4f8cff'}55` }}>
-          <div className="flex size-full items-center justify-center text-sm font-bold" style={{ color: server.color || '#4f8cff' }}>
-            {server.name.slice(0, 2).toUpperCase()}
-          </div>
+      {/* Top bar */}
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-panel px-5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px]">
+          <span className="truncate text-muted">{server.name}</span>
+          <ChevronRight className="size-3.5 shrink-0 text-faint" />
+          <meta.icon className="size-4 shrink-0 text-muted" />
+          <span className="truncate font-semibold">{meta.label}</span>
+          <span className="ml-2 hidden truncate text-muted xl:inline">{meta.desc}</span>
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-base font-semibold">{server.name}</h1>
-            <StatusDot status={connecting ? 'connecting' : server.status} />
-            <span className="text-xs text-muted capitalize">{connecting ? 'connecting…' : server.status}</span>
-          </div>
-          <div className="truncate font-mono text-xs text-muted">
-            {server.username}@{server.host}{server.port !== 22 ? `:${server.port}` : ''}
-            {server.info?.os ? <span className="font-sans"> · {server.info.os}</span> : null}
-          </div>
-        </div>
-        <div className="flex items-center gap-1.5">
-          {connected ? (
-            <Button size="sm" icon={Unplug} onClick={disconnect}>Disconnect</Button>
-          ) : (
-            <Button size="sm" variant="primary" icon={Plug} loading={connecting} onClick={connect}>Connect</Button>
-          )}
-          <Button size="icon" variant="ghost" icon={Pencil} onClick={onEdit} title="Edit server" />
-          <Button size="icon" variant="ghost" icon={Trash2} onClick={onDelete} title="Remove server" />
-        </div>
+        <span className="flex items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-[11.5px] text-muted">
+          <StatusDot status={connecting ? 'connecting' : server.status} className="!size-1.5" />
+          {connecting ? 'Connecting' : connected ? 'Connected' : server.status === 'error' ? 'Error' : 'Offline'}
+        </span>
+        {connected && (
+          <Button size="sm" variant={dockOpen ? 'secondary' : 'ghost'} icon={SquareTerminal} onClick={() => setDockOpen((o) => !o)} title="Terminal (Ctrl+`)">
+            Terminal
+          </Button>
+        )}
+        <Button size="icon" variant="ghost" icon={MoreHorizontal} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 210, y: r.bottom + 4 }); }} />
       </header>
 
-      {/* Tabs */}
-      <nav className="flex items-center gap-1 border-b border-line bg-panel px-3">
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id)}
-            className={`-mb-px flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-medium transition ${tab === t.id ? 'border-accent text-fg' : 'border-transparent text-muted hover:text-fg'}`}
-          >
-            <t.icon className="size-4" /> {t.label}
-          </button>
-        ))}
-        <span className="ml-auto pr-2 text-xs text-muted">Laravel, domains & more arrive in the next phases</span>
-      </nav>
-
-      {/* Body */}
-      <div className="relative min-h-0 flex-1">
-        {!connected && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-bg/80 p-6 backdrop-blur-[2px]">
-            <div className="w-full max-w-md rounded-2xl border border-line bg-panel p-6 text-center shadow-xl">
-              <div className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl bg-accent/15 text-accent">
-                <PlugZap className="size-5" />
-              </div>
-              <h2 className="font-semibold">{connecting ? `Connecting to ${server.host}…` : 'Not connected'}</h2>
-              <p className="mt-1 text-sm text-muted">
-                {connecting ? 'Logging in over SSH.' : 'Connect to see live stats and open a terminal.'}
-              </p>
-              {server.status === 'error' && server.error && (
-                <div className="mt-4 text-left">
-                  <ErrorNote>{server.error}</ErrorNote>
-                </div>
-              )}
-              <div className="mt-5 flex justify-center gap-2">
-                {server.errorCode === 'HOSTKEY_MISMATCH' ? (
-                  <Button variant="danger" icon={ShieldAlert} onClick={() => setShowHostKey(true)}>Review host key</Button>
-                ) : (
-                  <Button variant="primary" icon={Plug} loading={connecting} onClick={connect}>{server.status === 'error' ? 'Try again' : 'Connect'}</Button>
-                )}
-                {server.status === 'error' && <Button icon={Pencil} onClick={onEdit}>Edit details</Button>}
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="h-full overflow-y-auto" style={{ display: tab === 'overview' ? 'block' : 'none' }}>
-          <Dashboard server={server} active={active && tab === 'overview'} />
-        </div>
-
-        <div className="h-full" style={{ display: tab === 'files' ? 'block' : 'none' }}>
-          <FileManager server={server} active={active && tab === 'files'} navigate={filesNav} />
-        </div>
-        <div className="h-full" style={{ display: tab === 'node' ? 'block' : 'none' }}>
-          <NodePanel server={server} active={active && tab === 'node'} onOpenFiles={openInFiles} />
-        </div>
-        <div className="h-full" style={{ display: tab === 'services' ? 'block' : 'none' }}>
-          <ServicesPanel server={server} active={active && tab === 'services'} />
-        </div>
-        <div className="h-full" style={{ display: tab === 'logs' ? 'block' : 'none' }}>
-          <LogsPanel server={server} active={active && tab === 'logs'} />
-        </div>
-
-        {connected && (
-          <div className="flex h-full flex-col" style={{ display: tab === 'terminal' ? 'flex' : 'none' }}>
-            <div className="flex items-center gap-1 border-b border-[#1b2130] bg-[#0f131b] px-2 py-1.5">
-              {terms.map((t) => (
-                <div
-                  key={t.id}
-                  onClick={() => setActiveTerm(t.id)}
-                  className={`group flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1 text-xs font-medium ${currentTerm === t.id ? 'bg-[#1d2433] text-white' : 'text-[#8a93a6] hover:text-white'}`}
-                >
-                  <SquareTerminal className="size-3.5" />
-                  {t.title}
-                  <button onClick={(e) => { e.stopPropagation(); closeTerm(t.id); }} className="opacity-50 hover:opacity-100" title="Close shell">
-                    <X className="size-3" />
-                  </button>
-                </div>
-              ))}
-              <button onClick={addTerm} className="rounded-md p-1 text-[#8a93a6] hover:bg-[#1d2433] hover:text-white" title="New shell">
-                <Plus className="size-4" />
-              </button>
-            </div>
-            <div className="min-h-0 flex-1">
-              {terms.map((t) => (
-                <Terminal key={t.id} serverId={server.id} termId={t.id} connected={connected} visible={active && tab === 'terminal' && currentTerm === t.id} />
-              ))}
-            </div>
-          </div>
-        )}
+      {/* Content */}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        {!connected && <ConnectScreen server={server} connecting={connecting} onConnect={connect} onEdit={onEdit} onHostKey={() => setShowHostKey(true)} />}
+        {panel('overview', <Dashboard server={server} active={on('overview')} />, 'h-full overflow-y-auto')}
+        {panel('files', <FileManager server={server} active={on('files')} navigate={filesNav} />)}
+        {panel('deployments', <DeploymentsPanel server={server} active={on('deployments')} onSection={onSection} onConnected={onRepoConnected} />)}
+        {panel('node', <NodePanel server={server} active={on('node')} onOpenFiles={openInFiles} />)}
+        {panel('laravel', <LaravelPanel server={server} active={on('laravel')} onOpenFiles={openInFiles} />)}
+        {panel('domains', <DomainsPanel server={server} active={on('domains')} onOpenFiles={openInFiles} />)}
+        {panel('databases', <DatabasesPanel server={server} active={on('databases')} />)}
+        {panel('maintenance', <MaintenancePanel server={server} active={on('maintenance')} />)}
+        {panel('services', <ServicesPanel server={server} active={on('services')} />)}
+        {panel('logs', <LogsPanel server={server} active={on('logs')} />)}
       </div>
 
+      <TerminalDock server={server} open={dockOpen && connected} active={active} onClose={() => setDockOpen(false)} />
+      <StatusBar server={server} active={active} dockOpen={dockOpen} onToggleDock={() => setDockOpen((o) => !o)} />
+
+      {menu && (
+        <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
+          connected ? { label: 'Disconnect', icon: Unplug, onClick: disconnect } : { label: 'Connect', icon: Plug, onClick: connect },
+          { label: 'Edit server', icon: Pencil, onClick: onEdit },
+          '-',
+          { label: 'Remove server', icon: Trash2, danger: true, onClick: onDelete },
+        ]} />
+      )}
       {showHostKey && <HostKeyDialog server={server} onClose={() => setShowHostKey(false)} onTrusted={connect} />}
     </div>
   );

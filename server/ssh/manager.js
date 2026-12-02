@@ -353,7 +353,7 @@ export function asRoot(id, command) {
 
 export async function runRoot(id, command, opts = {}) {
   const wrapped = asRoot(id, command);
-  return run(id, wrapped.command, { ...opts, input: wrapped.input });
+  return run(id, wrapped.command, { ...opts, input: wrapped.input + (opts.input || '') });
 }
 
 // Long-running command (tail -f, journalctl -f) streamed back chunk by chunk.
@@ -388,4 +388,12 @@ export function streamCommand(id, command, { root = false, follow = true, onData
       }
     },
   };
+}
+
+// Run a command as a specific user: directly if it's you, via root + runuser
+// otherwise (falls back to your own user when root isn't available).
+export async function runAs(id, user, command, opts = {}) {
+  const me = conns.get(id)?.info?.user;
+  if (!user || user === me || !canBeRoot(id)) return run(id, command, opts);
+  return runRoot(id, `runuser -u ${q(user)} -- env HOME="$(getent passwd ${q(user)} | cut -d: -f6)" bash -c ${q(command)}`, opts);
 }

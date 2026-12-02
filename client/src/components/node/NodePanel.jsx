@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, Download, FileCog, FolderOpen, Info, Loader2, MoreHorizontal, Play, Plus, Power, RefreshCw, Rocket,
-  RotateCw, Save, ScrollText, Square, Trash2, X, Zap,
+  RotateCw, Save, ScrollText, Square, Trash2, X, Zap, Hexagon,
 } from 'lucide-react';
 import { api } from '../../lib/api.js';
+import { bus } from '../../lib/nav.js';
 import { bytes, duration } from '../../lib/format.js';
-import { Button, Card } from '../ui.jsx';
+import { Button, EmptyState } from '../ui.jsx';
 import { ConfirmModal, ContextMenu, toast } from '../dialogs.jsx';
 import LogViewer from '../system/LogViewer.jsx';
 import DeployPanel from './DeployPanel.jsx';
@@ -92,7 +93,19 @@ function AppDrawer({ server, app, onClose, onOpenFiles, onChanged }) {
             </div>
           </div>
         )}
-        {tab === 'deploy' && <div className="h-full overflow-y-auto"><DeployPanel server={server} app={app} onDeployed={onChanged} /></div>}
+        {tab === 'deploy' && (
+          <div className="h-full overflow-y-auto">
+            <DeployPanel
+              server={server}
+              name={app.name}
+              getUrl={`/api/servers/${server.id}/node/deploy-config?app=${encodeURIComponent(app.name)}&cwd=${encodeURIComponent(app.cwd)}`}
+              putUrl={`/api/servers/${server.id}/node/deploy-config`}
+              putExtra={{ app: app.name }}
+              record={{ kind: 'node', key: app.name }}
+              onDeployed={onChanged}
+            />
+          </div>
+        )}
         {tab === 'info' && (
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 p-4 text-sm">
             {rows.map(([k, v]) => (
@@ -118,6 +131,7 @@ export default function NodePanel({ server, active, onOpenFiles }) {
   const [menu, setMenu] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [showNew, setShowNew] = useState(false);
+  const [newDir, setNewDir] = useState(null);
   const [globalBusy, setGlobalBusy] = useState('');
   const connected = server.status === 'connected';
 
@@ -144,6 +158,17 @@ export default function NodePanel({ server, active, onOpenFiles }) {
     const t = setInterval(() => info?.pm2 && loadApps(), 3000);
     return () => clearInterval(t);
   }, [active, connected, info, loadOverview, loadApps]);
+
+  // The repo wizard asks us to start a freshly cloned app.
+  useEffect(() => {
+    const on = (e) => {
+      if (e.detail?.id !== server.id) return;
+      setNewDir(e.detail.dir);
+      setShowNew(true);
+    };
+    bus.addEventListener('node:new-app', on);
+    return () => bus.removeEventListener('node:new-app', on);
+  }, [server.id]);
 
   const grouped = useMemo(() => groupApps(apps), [apps]);
   const current = grouped.find((g) => g.name === selected);
@@ -202,13 +227,10 @@ export default function NodePanel({ server, active, onOpenFiles }) {
 
   if (!info.node) {
     return (
-      <div className="flex h-full items-center justify-center p-6">
-        <Card className="max-w-md text-center">
-          <div className="pt-5 text-base font-semibold">Node.js isn't installed for {info.user}</div>
-          <p className="mt-2 text-sm text-muted">Install Node.js on the server first (one-click installers arrive in phase 8). If you use nvm, make sure it's installed for this user.</p>
-          <Button className="mt-4" icon={RefreshCw} onClick={loadOverview}>Check again</Button>
-        </Card>
-      </div>
+      <EmptyState icon={Hexagon} title={`Node.js isn't installed for ${info.user}`} className="h-full"
+        action={<Button icon={RefreshCw} onClick={loadOverview}>Check again</Button>}>
+        Install it from Maintenance → Install software. If you use nvm, make sure it's installed for this user.
+      </EmptyState>
     );
   }
 
@@ -242,13 +264,10 @@ export default function NodePanel({ server, active, onOpenFiles }) {
         </div>
 
         {!info.pm2 ? (
-          <div className="flex flex-1 items-center justify-center p-6">
-            <Card className="max-w-md text-center">
-              <div className="pt-5 text-base font-semibold">PM2 isn't installed</div>
-              <p className="mt-2 text-sm text-muted">PM2 keeps your Node apps running, restarts them if they crash, and starts them when the server reboots.</p>
-              <Button className="mt-4" variant="primary" icon={Download} loading={globalBusy === 'install'} onClick={installPm2}>Install PM2</Button>
-            </Card>
-          </div>
+          <EmptyState icon={Hexagon} title="PM2 isn't installed" className="flex-1"
+            action={<Button variant="primary" icon={Download} loading={globalBusy === 'install'} onClick={installPm2}>Install PM2</Button>}>
+            PM2 keeps your Node apps running, restarts them if they crash, and starts them again when the server reboots.
+          </EmptyState>
         ) : (
           <>
             {failing.length > 0 && (
@@ -366,7 +385,8 @@ export default function NodePanel({ server, active, onOpenFiles }) {
         <NewAppModal
           server={server}
           home={info.home}
-          onClose={() => setShowNew(false)}
+          initialDir={newDir}
+          onClose={() => { setShowNew(false); setNewDir(null); }}
           onCreated={(name) => {
             setShowNew(false);
             toast.success(`${name} is running`);

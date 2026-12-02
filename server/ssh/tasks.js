@@ -45,9 +45,12 @@ function runOne(client, { command, input }, onOutput, register) {
 }
 
 // Build the exec command for one step, optionally as another user (via root).
-function buildStep(serverId, cwd, prefix, command, asUser) {
+function buildStep(serverId, cwd, prefix, command, asUser, stepRoot = false) {
   const inner = `${prefix}cd ${q(cwd)} && ${command}`;
+  // A single step can ask for root (e.g. reload PHP-FPM) while the rest run as the owner.
+  if (stepRoot) return asRoot(serverId, wrapStep(inner));
   if (!asUser) return { command: wrapStep(inner), input: '' };
+  if (asUser.root) return asRoot(serverId, wrapStep(inner));
   const asOwner = `runuser -u ${q(asUser.user)} -- env HOME=${q(asUser.home)} USER=${q(asUser.user)} bash -c ${q(inner)}`;
   return asRoot(serverId, wrapStep(asOwner));
 }
@@ -69,7 +72,7 @@ export function runSteps(serverId, { cwd, steps, prefix = '', asUser = null, onO
       onStep(i, 'running');
       onOutput(`\n\x1b[1;36m▶ ${step.label}\x1b[0m\n\x1b[90m$ ${step.command}\x1b[0m\n`);
       const t0 = Date.now();
-      const code = await runOne(client, buildStep(serverId, cwd, prefix, step.command, asUser), onOutput, (s) => (current = s));
+      const code = await runOne(client, buildStep(serverId, cwd, prefix, step.command, asUser, step.root), onOutput, (s) => (current = s));
       current = null;
       const duration = Date.now() - t0;
       if (cancelled) {

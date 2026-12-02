@@ -1,4 +1,4 @@
-# VPS Panel
+# Serverly
 
 A local app for managing any VPS over SSH without typing in a terminal.
 It runs only on your computer at `http://localhost:4000` and is not reachable from the network.
@@ -47,10 +47,14 @@ client/src/
 - [x] Phase 2: file manager (SFTP + editor)
 - [x] Phase 3: services, logs, sudo support (admin mode)
 - [x] Phase 4: Node.js / PM2 tools (apps, logs, new app, one-click deploy)
-- [ ] Phase 5: Laravel tools
-- [ ] Phase 6: Nginx domains and SSL
-- [ ] Phase 7: databases
-- [ ] Phase 8: maintenance (updates, installers, firewall, cron)
+- [x] Phase 5: Laravel tools (health check, artisan/composer as owner, workers, scheduler, logs, deploy) — not yet tested on a live server
+- [x] Phase 6: domains & SSL (Nginx sites, templates, safe apply with rollback, Let's Encrypt) — templates + rollback tested; full flow to be tested on a live server
+- [x] Phase 7: databases (MySQL/MariaDB + PostgreSQL: databases, users, browse & SQL, backups, restore, upload) — MySQL plumbing tested locally; PostgreSQL + full flow to be tested on a live server
+- [x] Phase 8: maintenance (updates, installers, firewall, cron, reboot) — parsers tested locally; to be tested on a live server
+- [x] Redesign: Serverly shell (grouped sidebar, server switcher, Ctrl+K palette, terminal dock, status bar, servers home)
+- [x] Deploys v2: preview (incoming commits, dependency/migration/.env flags), smart steps, deploy latest/branch/commit (rollback), history with logs, Deployments section, Connect-a-Git-repo wizard
+- [x] Deploys v3: zero-downtime releases (worktrees + shared files + atomic switch), instant rollback, health checks with auto-rollback, turn on/off per app
+- [x] Deploy automation: deploy on push (server-side cron watcher, no public endpoint), Slack/Discord/Telegram + desktop notifications, auto runs imported into history
 - [ ] Phase 9: desktop app (Electron)
 
 Forgot the master password? Delete `data/` and add your servers again.

@@ -370,9 +370,9 @@ router.get('/laravel/deploy-config', wrap(async (req, res) => {
   const id = req.params.id;
   const dir = absPath(req.query.path);
   const saved = getDeploy(id, 'laravel', dir);
-  if (saved) return res.json({ ...saved, saved: true });
+  if (saved?.steps) return res.json({ ...saved, saved: true });
   const info = await inspect(id, dir);
-  res.json({ cwd: dir, steps: laravelSteps(info), runAs: info.owner, saved: false, lastDeploy: null });
+  res.json({ ...(saved || {}), cwd: dir, steps: laravelSteps(info), runAs: info.owner, saved: false, lastDeploy: saved?.lastDeploy || null });
 }));
 
 router.put('/laravel/deploy-config', wrap(async (req, res) => {

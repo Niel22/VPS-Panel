@@ -82,7 +82,7 @@ function toApp(p) {
   };
 }
 
-async function listApps(id) {
+export async function listApps(id) {
   const res = await execNode(id, 'pm2 jlist 2>/dev/null');
   if (res.code !== 0) return null;
   return parseJlist(res.stdout).map(toApp);
@@ -225,9 +225,9 @@ export function defaultSteps(info, appName) {
 router.get('/node/deploy-config', wrap(async (req, res) => {
   const name = String(req.query.app || '');
   const saved = getDeploy(req.params.id, 'node', name);
-  if (saved) return res.json({ ...saved, saved: true });
+  if (saved?.steps) return res.json({ ...saved, saved: true });
   const cwd = absPath(req.query.cwd);
-  res.json({ cwd, steps: defaultSteps(await inspectProject(req.params.id, cwd), name), saved: false, lastDeploy: null });
+  res.json({ ...(saved || {}), cwd, steps: defaultSteps(await inspectProject(req.params.id, cwd), name), saved: false, lastDeploy: saved?.lastDeploy || null });
 }));
 
 function cleanSteps(steps) {
@@ -236,6 +236,7 @@ function cleanSteps(steps) {
     label: String(s.label || 'Step').slice(0, 80),
     command: String(s.command || '').slice(0, 2000),
     enabled: s.enabled !== false,
+    ...(s.when === 'always' || s.when === 'deps' ? { when: s.when } : {}),
   })).filter((s) => s.command.trim());
 }
 export { cleanSteps };

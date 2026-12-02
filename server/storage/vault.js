@@ -46,8 +46,20 @@ function persist() {
   fs.renameSync(tmp, VAULT_FILE);
 }
 
+export const DATA_PATH = DATA_DIR;
+
 export const vault = {
   exists: () => fs.existsSync(VAULT_FILE),
+
+  // Encrypt/decrypt other data (deploy history) with the same key.
+  seal(obj) {
+    if (!key) throw new Error('Vault is locked');
+    return encrypt(obj, key);
+  },
+  unseal(blob) {
+    if (!key) throw new Error('Vault is locked');
+    return decrypt(blob, key);
+  },
   isUnlocked: () => key !== null,
 
   async setup(password) {

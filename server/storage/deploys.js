@@ -19,7 +19,7 @@ export function saveDeploy(serverId, kind, key, { cwd, steps, runAs = null }) {
   if (!server) throw new Error('Server not found');
   const deploys = { ...(server.deploys || {}) };
   const prev = deploys[keyOf(kind, key)] || getDeploy(serverId, kind, key);
-  deploys[keyOf(kind, key)] = { cwd, steps, runAs, lastDeploy: prev?.lastDeploy || null };
+  deploys[keyOf(kind, key)] = { ...(prev || {}), cwd, steps, runAs, lastDeploy: prev?.lastDeploy || null };
   vault.updateServer(serverId, { deploys });
   return deploys[keyOf(kind, key)];
 }
@@ -40,4 +40,15 @@ export function removeDeploy(serverId, kind, key) {
   const deploys = { ...server.deploys };
   delete deploys[keyOf(kind, key)];
   vault.updateServer(serverId, { deploys });
+}
+
+// Zero-downtime release settings (keep, shared paths, health check).
+export function saveReleaseSettings(serverId, kind, key, settings) {
+  const server = vault.getServer(serverId);
+  if (!server) throw new Error('Server not found');
+  const deploys = { ...(server.deploys || {}) };
+  const prev = deploys[keyOf(kind, key)] || getDeploy(serverId, kind, key) || {};
+  deploys[keyOf(kind, key)] = { ...prev, releases: { ...(prev.releases || {}), ...settings } };
+  vault.updateServer(serverId, { deploys });
+  return deploys[keyOf(kind, key)].releases;
 }

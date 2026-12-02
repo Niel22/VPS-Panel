@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Loader2, Plus, ServerCog } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { api, lockEvents } from './lib/api.js';
 import { closeSocket, getSocket } from './lib/socket.js';
 import LockScreen from './pages/LockScreen.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import ServerForm from './components/ServerForm.jsx';
 import ServerView from './components/ServerView.jsx';
+import ServersHome from './components/shell/ServersHome.jsx';
+import CommandPalette from './components/shell/CommandPalette.jsx';
+import { bus, emit } from './lib/nav.js';
 import { Button, Modal } from './components/ui.jsx';
 import { Toaster } from './components/dialogs.jsx';
 
@@ -13,9 +16,13 @@ function Workspace({ onLock }) {
   const [servers, setServers] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [activeId, setActiveId] = useState(() => localStorage.getItem('activeServer'));
+  const [sections, setSections] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('sections') || '{}'); } catch { return {}; }
+  });
   const [opened, setOpened] = useState(() => new Set()); // servers whose views stay mounted
   const [form, setForm] = useState(null); // null | { server?: obj }
   const [confirmDelete, setConfirmDelete] = useState(null);
+  const [palette, setPalette] = useState(false);
   const [theme, setTheme] = useState(() => (document.documentElement.classList.contains('dark') ? 'dark' : 'light'));
 
   const refresh = useCallback(async () => {
@@ -47,6 +54,28 @@ function Workspace({ onLock }) {
     } else localStorage.removeItem('activeServer');
   }, [activeId]);
 
+  useEffect(() => localStorage.setItem('sections', JSON.stringify(sections)), [sections]);
+
+  // Global shortcuts: Ctrl/⌘+K palette, Ctrl+` terminal.
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPalette((p) => !p);
+      } else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote')) {
+        e.preventDefault();
+        if (activeId) emit('terminal', { id: activeId });
+      }
+    };
+    const onPalette = () => setPalette(true);
+    window.addEventListener('keydown', onKey, true);
+    bus.addEventListener('palette', onPalette);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      bus.removeEventListener('palette', onPalette);
+    };
+  }, [activeId]);
+
   function toggleTheme() {
     const next = theme === 'dark' ? 'light' : 'dark';
     document.documentElement.classList.toggle('dark', next === 'dark');
@@ -74,13 +103,30 @@ function Workspace({ onLock }) {
   }
 
   const active = servers.find((s) => s.id === activeId);
+  const sectionOf = (id) => sections[id] || 'overview';
+  const setSection = (id, sec) => setSections((m) => ({ ...m, [id]: sec }));
+
+  const paletteActions = {
+    section: (sec) => active && setSection(active.id, sec),
+    server: (id) => setActiveId(id),
+    home: () => setActiveId(null),
+    add: () => setForm({}),
+    terminal: () => active && emit('terminal', { id: active.id, open: true }),
+    connect: () => active && emit('connection', { id: active.id, connect: true }),
+    disconnect: () => active && emit('connection', { id: active.id, connect: false }),
+    theme: toggleTheme,
+    lock: onLock,
+  };
 
   return (
     <div className="flex h-full">
       <Sidebar
         servers={servers}
-        activeId={activeId}
+        active={active}
+        section={active ? sectionOf(active.id) : null}
         onSelect={setActiveId}
+        onSection={(sec) => active && setSection(active.id, sec)}
+        onHome={() => setActiveId(null)}
         onAdd={() => setForm({})}
         onLock={onLock}
         theme={theme}
@@ -96,42 +142,32 @@ function Workspace({ onLock }) {
                 key={s.id}
                 server={s}
                 active={s.id === activeId}
+                section={sectionOf(s.id)}
+                onSection={(sec) => setSection(s.id, sec)}
                 onEdit={() => setForm({ server: s })}
                 onDelete={() => setConfirmDelete(s)}
               />
             ))}
-            {!active && (
-              <div className="flex h-full flex-col items-center justify-center p-6 text-center">
-                <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-accent/15 text-accent">
-                  <ServerCog className="size-7" />
-                </div>
-                <h1 className="text-xl font-semibold">{servers.length ? 'Pick a server' : 'Add your first server'}</h1>
-                <p className="mt-1.5 max-w-sm text-sm text-muted">
-                  {servers.length
-                    ? 'Choose a server on the left to connect, see its live stats and open a terminal.'
-                    : 'Enter its IP address, username and password (or SSH key). Logins are encrypted and stay on this computer.'}
-                </p>
-                {!servers.length && <Button variant="primary" icon={Plus} className="mt-5" onClick={() => setForm({})}>Add server</Button>}
-              </div>
-            )}
+            {!active && <ServersHome servers={servers} onOpen={setActiveId} onAdd={() => setForm({})} />}
           </>
         )}
       </main>
 
+      {palette && <CommandPalette servers={servers} active={active} onClose={() => setPalette(false)} actions={paletteActions} />}
       {form && <ServerForm server={form.server} onClose={() => setForm(null)} onSaved={onSaved} />}
       {confirmDelete && (
         <Modal
-          title="Remove server?"
+          title={`Remove ${confirmDelete.name}?`}
           onClose={() => setConfirmDelete(null)}
           footer={
             <>
               <Button variant="ghost" onClick={() => setConfirmDelete(null)}>Cancel</Button>
-              <Button variant="danger" onClick={doDelete}>Remove</Button>
+              <Button variant="danger" onClick={doDelete}>Remove server</Button>
             </>
           }
         >
-          <p className="text-sm text-muted">
-            <b className="text-fg">{confirmDelete.name}</b> ({confirmDelete.host}) and its saved login will be removed from this app. Nothing on the server itself is changed.
+          <p className="text-[13px] text-muted">
+            <b className="text-fg">{confirmDelete.name}</b> ({confirmDelete.host}) and its saved login are removed from Serverly. Nothing on the server itself changes.
           </p>
         </Modal>
       )}

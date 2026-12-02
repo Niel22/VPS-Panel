@@ -176,6 +176,7 @@ export default function FileManager({ server, active, navigate }) {
   // Another tab asked to show a folder (and maybe open a file in the editor).
   useEffect(() => {
     if (!navigate || !connected) return;
+    if (navigate.admin && canSudo) setAdmin(true); // e.g. editing an Nginx config
     load(navigate.path)
       .then(() => {
         if (navigate.file) setEditing({ name: navigate.file.split('/').pop(), path: navigate.file });

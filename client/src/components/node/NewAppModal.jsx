@@ -1,12 +1,12 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, FolderSearch, GitBranch, Plus, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api.js';
 import { Button, ErrorNote, Modal } from '../ui.jsx';
 import { StepList, TaskOutput, useTask } from './useTask.jsx';
 
-export default function NewAppModal({ server, home, onClose, onCreated }) {
+export default function NewAppModal({ server, home, initialDir, onClose, onCreated }) {
   const base = `/api/servers/${server.id}/node`;
-  const [dir, setDir] = useState(home ? `${home}/` : '/var/www/');
+  const [dir, setDir] = useState(initialDir || (home ? `${home}/` : '/var/www/'));
   const [info, setInfo] = useState(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
@@ -15,6 +15,12 @@ export default function NewAppModal({ server, home, onClose, onCreated }) {
   const [creating, setCreating] = useState(false);
   const output = useRef(null);
   const task = useTask(server.id, output);
+
+  // Opened from the repo wizard: inspect the cloned folder straight away.
+  useEffect(() => {
+    if (initialDir) check();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function check(e) {
     e?.preventDefault();

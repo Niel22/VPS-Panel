@@ -13,6 +13,12 @@ import fileRoutes from './routes/files.js';
 import systemRoutes from './routes/system.js';
 import nodeRoutes from './routes/node.js';
 import laravelRoutes from './routes/laravel.js';
+import domainRoutes from './routes/domains.js';
+import dbRoutes from './routes/db.js';
+import maintRoutes from './routes/maintenance.js';
+import deployRoutes from './routes/deploy.js';
+import releaseRoutes from './routes/releases.js';
+import autodeployRoutes from './routes/autodeploy.js';
 import { attachSockets } from './sockets/index.js';
 import { disconnectAll } from './ssh/manager.js';
 
@@ -34,6 +40,12 @@ app.use('/api/servers/:id/files', requireAuth, fileRoutes);
 app.use('/api/servers/:id', requireAuth, systemRoutes);
 app.use('/api/servers/:id', requireAuth, nodeRoutes);
 app.use('/api/servers/:id', requireAuth, laravelRoutes);
+app.use('/api/servers/:id', requireAuth, domainRoutes);
+app.use('/api/servers/:id', requireAuth, dbRoutes);
+app.use('/api/servers/:id', requireAuth, maintRoutes);
+app.use('/api/servers/:id', requireAuth, deployRoutes);
+app.use('/api/servers/:id', requireAuth, releaseRoutes);
+app.use('/api/servers/:id', requireAuth, autodeployRoutes);
 app.use('/api/servers', requireAuth, serverRoutes);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
@@ -66,7 +78,7 @@ if (isProd) {
 }
 
 httpServer.listen(PORT, HOST, () => {
-  console.log(`\n  VPS Panel running at http://localhost:${PORT}\n`);
+  console.log(`\n  Serverly running at http://localhost:${PORT}\n`);
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) {

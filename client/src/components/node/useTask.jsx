@@ -12,7 +12,7 @@ export const TaskOutput = forwardRef(function TaskOutput({ className = '' }, ref
 
   useEffect(() => {
     const t = new XTerm({
-      theme: { background: '#0b0e14', foreground: '#d6dbe5', cursor: '#0b0e14' },
+      theme: { background: '#0b0b0e', foreground: '#d6dbe5', cursor: '#0b0b0e' },
       fontFamily: '"JetBrains Mono", "Fira Code", ui-monospace, Menlo, Consolas, monospace',
       fontSize: 12.5,
       lineHeight: 1.2,
@@ -39,7 +39,7 @@ export const TaskOutput = forwardRef(function TaskOutput({ className = '' }, ref
     clear: () => term.current?.reset(),
   }), []);
 
-  return <div ref={host} className={`min-h-0 overflow-hidden rounded-lg bg-[#0b0e14] p-2 ${className}`} />;
+  return <div ref={host} className={`min-h-0 overflow-hidden rounded-lg bg-[#0b0b0e] p-2 ${className}`} />;
 });
 
 export function StepList({ steps, statuses }) {
@@ -94,7 +94,8 @@ export function useTask(serverId, outputRef) {
     };
   }, [outputRef]);
 
-  const run = useCallback((cwd, steps, app) => new Promise((resolve) => {
+  // opts: { record: { kind, key }, runAs }
+  const run = useCallback((cwd, steps, opts = {}) => new Promise((resolve) => {
     const id = `task${++counter}-${Date.now()}`;
     taskId.current = id;
     resolver.current = resolve;
@@ -102,7 +103,7 @@ export function useTask(serverId, outputRef) {
     setResult(null);
     setRunning(true);
     outputRef.current?.clear();
-    getSocket().emit('task:run', { serverId, taskId: id, cwd, steps, app }, (ack) => {
+    getSocket().emit('task:run', { serverId, taskId: id, cwd, steps, record: opts.record, runAs: opts.runAs, meta: opts.meta }, (ack) => {
       if (ack?.error) {
         setRunning(false);
         const r = { ok: false, error: ack.error };

@@ -7,6 +7,10 @@ import { collectStats, resetStats } from '../ssh/stats.js';
 import { runSteps } from '../ssh/tasks.js';
 import { NODE_PREFIX } from '../routes/node.js';
 import { recordDeploy } from '../storage/deploys.js';
+import { addHistory } from '../storage/history.js';
+import { getDeploy } from '../storage/deploys.js';
+import { vault } from '../storage/vault.js';
+import { deployMessage, sendNotification } from '../notify.js';
 
 const STATS_INTERVAL = 2000;
 
@@ -164,7 +168,8 @@ export function attachSockets(httpServer) {
 
     // record: { kind, key } saves the result as that app's last deploy.
     // runAs: run every step as this user (e.g. the Laravel project owner).
-    socket.on('task:run', async ({ serverId, taskId, cwd, steps, app, record, runAs } = {}, ack = () => {}) => {
+    // meta (deploys): { ref, from, incoming, skipped } — saved with the history entry.
+    socket.on('task:run', async ({ serverId, taskId, cwd, steps, app, record, runAs, meta } = {}, ack = () => {}) => {
       if (typeof taskId !== 'string' || tasks.has(taskId)) return ack({ error: 'Invalid task id' });
       if (typeof cwd !== 'string' || !cwd.startsWith('/')) return ack({ error: 'Invalid folder' });
       const list = Array.isArray(steps) ? steps.filter((s) => s && s.enabled !== false && String(s.command || '').trim()).slice(0, 20) : [];
@@ -174,7 +179,10 @@ export function attachSockets(httpServer) {
       try {
         let asUser = null;
         const me = connInfo(serverId)?.user;
-        if (runAs && runAs !== me) {
+        if (runAs === 'root' && me !== 'root') {
+          if (!canBeRoot(serverId)) throw new Error('This needs root. Add your sudo password in the server settings.');
+          asUser = { root: true };
+        } else if (runAs && runAs !== me) {
           if (!/^[a-z_][a-z0-9_.-]*\$?$/i.test(runAs)) throw new Error('Invalid user');
           if (!canBeRoot(serverId)) throw new Error(`Running as ${runAs} needs root. Add your sudo password in the server settings.`);
           const pw = await exec(serverId, `getent passwd ${q(runAs)}`);
@@ -182,16 +190,60 @@ export function attachSockets(httpServer) {
           if (!home) throw new Error(`User ${runAs} not found on the server`);
           asUser = { user: runAs, home };
         }
+        const stepList = list.map((s) => ({ label: String(s.label || 'Step'), command: String(s.command), root: s.root === true }));
+        if (stepList.some((s) => s.root) && !canBeRoot(serverId)) throw new Error('One of the steps needs root. Add your sudo password in the server settings.');
+        const startedAt = Date.now();
+        let log = '';
+        const stepStatus = stepList.map((s) => ({ label: s.label, status: 'pending', duration: null }));
         const handle = runSteps(serverId, {
           cwd,
           asUser,
           prefix: NODE_PREFIX,
-          steps: list.map((s) => ({ label: String(s.label || 'Step'), command: String(s.command) })),
-          onOutput: (data) => socket.emit('task:output', { taskId, data }),
-          onStep: (index, status, code, duration) => socket.emit('task:step', { taskId, index, status, code, duration }),
-          onDone: (result) => {
+          steps: stepList,
+          onOutput: (data) => {
+            if (rec && log.length < 2_000_000) log += data;
+            socket.emit('task:output', { taskId, data });
+          },
+          onStep: (index, status, code, duration) => {
+            if (stepStatus[index]) Object.assign(stepStatus[index], { status, duration: duration ?? null });
+            socket.emit('task:step', { taskId, index, status, code, duration });
+          },
+          onDone: async (result) => {
             tasks.delete(taskId);
-            if (rec?.kind && rec?.key) recordDeploy(serverId, rec.kind, rec.key, { at: Date.now(), ...result });
+            if (rec?.kind && rec?.key) {
+              recordDeploy(serverId, rec.kind, rec.key, { at: startedAt, ...result });
+              // Which commit is live now?
+              // In release mode cwd is the releases folder; the live code is in ./current.
+              const after = await exec(serverId, `cd ${q(cwd)} && { [ -d current ] && cd current; true; } && git -c safe.directory=* log -1 --format='%h%x1f%s' 2>/dev/null; true`).catch(() => ({ stdout: '' }));
+              const [short, subject] = after.stdout.trim().split('\x1f');
+              try {
+                addHistory(serverId, rec.kind, rec.key, {
+                  at: startedAt,
+                  finishedAt: Date.now(),
+                  ok: !!result.ok,
+                  cancelled: !!result.cancelled,
+                  failedStep: result.failedStep ?? null,
+                  duration: result.duration ?? Date.now() - startedAt,
+                  runAs: asUser?.user || (asUser?.root ? 'root' : me),
+                  ref: meta?.ref || null,
+                  from: meta?.from || null,
+                  to: short ? { short, subject } : null,
+                  incoming: meta?.incoming ?? null,
+                  skipped: Array.isArray(meta?.skipped) ? meta.skipped.slice(0, 20).map(String) : [],
+                  steps: stepStatus,
+                  log,
+                });
+              } catch { /* vault locked mid-deploy */ }
+              // Webhook notification (Slack / Discord / Telegram), if configured.
+              const hook = getDeploy(serverId, rec.kind, rec.key)?.notify?.webhook;
+              if (hook && !result.cancelled) {
+                const name = rec.kind === 'node' ? rec.key : rec.key.split('/').pop();
+                sendNotification(hook, deployMessage({
+                  name, server: vault.getServer(serverId)?.name, ok: result.ok, cancelled: result.cancelled, to: short ? { short, subject } : null,
+                  duration: result.duration, failedLabel: stepStatus[result.failedStep]?.label, rolledBack: /switching back to the previous release/.test(log),
+                })).catch(() => {});
+              }
+            }
             socket.emit('task:done', { taskId, ...result });
           },
         });
